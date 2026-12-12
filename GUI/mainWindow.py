@@ -38,7 +38,7 @@ from library.fontChanger.font import set_font
 
 # ---------- مسیر دارایی‌ها ----------
 BG_ICON = "assets/icons/bg.png"
-BRAND_ICON = "assets/icons/brand.png"
+BRAND_ICON = "assets/icons/brand.ico"
 MINIMIZE_ICON = "assets/icons/minus.png"
 MAXIMIZE_ICON = "assets/icons/maximize.png"
 CLOSE_ICON = "assets/icons/close.png"
@@ -56,7 +56,7 @@ NAV_BUTTON_SIZE = 40
 NAV_BUTTON_SPACING = 11
 NAV_TOP_GAP = 110          # فاصله‌ی اولین دکمه‌ی سایدبار تا زیر نوار عنوان
 
-BRAND_SIZE = QSize(29, 21)
+BRAND_SIZE = QSize(29, 29)
 CONTROL_BUTTON_SIZE = QSize(23, 30)
 CONTROL_ICON_SIZE = QSize(12, 12)
 RESIZE_GRIP_SIZE = 16
