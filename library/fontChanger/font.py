@@ -11,7 +11,7 @@ def set_font(widget, weight, size=11):
     font_id = _FONT_IDS.get(key)
 
     if font_id is None:
-        font_path = abs_path(f"GUI/fonts/Sahel/Sahel-{weight}-FD.ttf")
+        font_path = abs_path(f"assets/fonts/Sahel/Sahel-{weight}-FD.ttf")
         font_id = QFontDatabase.addApplicationFont(font_path)
 
         if font_id == -1:
