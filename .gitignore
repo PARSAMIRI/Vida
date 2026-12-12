@@ -2,6 +2,7 @@
 ffmpeg.exe
 ffplay.exe
 ffprobe.exe
+LICENSE
 output/
 requirements.txt
 # Byte-compiled / optimized / DLL files
