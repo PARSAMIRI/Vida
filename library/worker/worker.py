@@ -151,6 +151,47 @@ def _is_video_format(fmt: dict) -> bool:
     return fmt.get("vcodec") not in (None, "none")
 
 
+def _format_bytes(fmt: dict, duration: float) -> int:
+    """حجم یک فرمت: اگر سرور اعلام کرده همان، وگرنه تخمین از بیت‌ریت × مدت."""
+    exact = fmt.get("filesize") or fmt.get("filesize_approx")
+    if exact:
+        return int(exact)
+    rate = fmt.get("tbr") or ((fmt.get("vbr") or 0) + (fmt.get("abr") or 0))
+    return int(rate * 1000 / 8 * duration) if rate and duration else 0
+
+
+def _estimate_sizes(entry: dict) -> tuple[dict[int, int], dict[int, int], int]:
+    """حجم تقریبی هر کیفیت: (فقط‌تصویر، تصویر+صدا، فقط‌صدا) به‌ازای هر ارتفاع."""
+    duration = entry.get("duration") or 0
+    formats = entry.get("formats") or []
+    audio_only = [f for f in formats if f.get("acodec") not in (None, "none") and not _is_video_format(f)]
+    audio_size = 0
+    if audio_only:
+        best = max(audio_only, key=lambda f: f.get("abr") or f.get("tbr") or 0)
+        audio_size = _format_bytes(best, duration)
+
+    video_only: dict[int, int] = {}
+    with_av: dict[int, int] = {}
+    for f in formats:
+        height = f.get("height")
+        if not height or not _is_video_format(f):
+            continue
+        size = _format_bytes(f, duration)
+        if not size:
+            continue
+        has_audio = f.get("acodec") not in (None, "none")
+        if has_audio:
+            with_av[height] = max(with_av.get(height, 0), size)
+        else:
+            video_only[height] = max(video_only.get(height, 0), size)
+
+    video = {h: v for h, v in video_only.items()}
+    video.update({h: v for h, v in with_av.items() if h not in video})
+    both = {h: v + audio_size for h, v in video_only.items()}
+    both.update({h: v for h, v in with_av.items() if h not in both})
+    return video, both, audio_size
+
+
 def _entry_is_image(entry: dict) -> bool:
     """مورد فقط وقتی عکس است که هیچ فرمت ویدیویی نداشته باشد و پسوندش تصویری باشد."""
     formats = entry.get("formats") or []
@@ -187,6 +228,9 @@ def _new_item(index: int, entry: dict) -> dict:
         "height": 0,
         "ext": (entry.get("ext") or "").lower(),
         "size": 0,
+        "sizes_video": {},   # ارتفاع → حجم تقریبی (فقط تصویر)
+        "sizes_av": {},      # ارتفاع → حجم تقریبی (تصویر + صدا)
+        "audio_size": 0,
         "webpage_url": entry.get("webpage_url") or entry.get("original_url") or "",
         "headers": dict(entry.get("http_headers") or {}),
         "image_url": "",
@@ -224,6 +268,7 @@ def _build_item(index: int, entry: dict) -> dict:
         },
         reverse=True,
     )
+    item["sizes_video"], item["sizes_av"], item["audio_size"] = _estimate_sizes(entry)
     item["thumbnail"], item["thumb_bytes"] = _fetch_best_thumbnail(entry)
     return item
 
@@ -493,6 +538,13 @@ class DownloadWorker(QThread):
         has_ffmpeg = shutil.which("ffmpeg") is not None
         cap = f"[height<={self.quality}]" if self.quality else ""
 
+        # کیفیت واقعیِ دانلودشده در اسم فایل می‌آید تا کیفیت‌های مختلف روی هم نیفتند
+        # و yt-dlp فایل قبلی را به‌عنوان «قبلاً دانلود شده» رد نکند.
+        if mode in ("av", "video"):
+            filename = "%(title).120s [%(id)s] [%(height)sp].%(ext)s"
+        else:
+            filename = "%(title).120s [%(id)s].%(ext)s"
+
         options = {
             "quiet": True,
             "no_warnings": True,
@@ -500,7 +552,7 @@ class DownloadWorker(QThread):
             "noplaylist": True,
             "socket_timeout": 20,
             "windowsfilenames": True,
-            "outtmpl": str(self.out_dir / "%(title).120s [%(id)s].%(ext)s"),
+            "outtmpl": str(self.out_dir / filename),
             "progress_hooks": [self._hook],
             **ytdlp_runtime_options(),
         }

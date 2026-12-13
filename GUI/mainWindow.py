@@ -6,7 +6,7 @@ from enum import IntEnum
 from functools import lru_cache
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QIcon,
@@ -33,8 +33,11 @@ from PySide6.QtWidgets import (
 
 from GUI.pages.download_page import DownloadPage
 from GUI.pages.home_page import BASE_WINDOW_SIZE, HomePage
+from library.animation.anim import (
+    AnimatedStack, Smooth, animations_enabled, enable_native_window_animations,
+)
+from library.animation.engine import PropertyAnimation
 from library.paths.paths import abs_path
-from library.fontChanger.font import set_font
 
 # ---------- مسیر دارایی‌ها ----------
 BG_ICON = "assets/icons/bg.png"
@@ -45,8 +48,8 @@ CLOSE_ICON = "assets/icons/close.png"
 
 # ---------- ابعاد و رنگ‌ها (مطابق طرح 1073×650) ----------
 MIN_WINDOW_SIZE = QSize(820, 560)
-WINDOW_RADIUS = 12
-PAGE_CORNER_RADIUS = 18
+WINDOW_RADIUS = 15
+PAGE_CORNER_RADIUS = 20
 BORDER_COLOR = "#222222"
 BASE_COLOR = "#000000"
 
@@ -57,7 +60,7 @@ NAV_BUTTON_SPACING = 11
 NAV_TOP_GAP = 110          # فاصله‌ی اولین دکمه‌ی سایدبار تا زیر نوار عنوان
 
 BRAND_SIZE = QSize(29, 29)
-CONTROL_BUTTON_SIZE = QSize(23, 30)
+CONTROL_BUTTON_SIZE = QSize(42, 42)
 CONTROL_ICON_SIZE = QSize(12, 12)
 RESIZE_GRIP_SIZE = 16
 
@@ -95,27 +98,84 @@ NAV_ITEMS = (
 
 class IconButton(QPushButton):
     """دکمه‌ی تخت که خودش آیکون را می‌کشد و نیازی به استایل‌شیت ندارد.
-    اگر checked_icon داده شود دکمه checkable می‌شود و آیکونش عوض می‌شود."""
+    اگر checked_icon داده شود دکمه checkable می‌شود و آیکونش با یک محو نرم عوض می‌شود.
+    هاور: بزرگ‌شدن نرم (hover_scale) و/یا پس‌زمینه‌ی گرد (hover_bg)؛ کلیک: کمی جمع‌شدن."""
 
     def __init__(self, icon_path: str, size: QSize, checked_icon_path: str | None = None,
-                 parent=None):
+                 hover_bg: QColor | None = None, hover_scale: float = 1.0,
+                 idle_opacity: float = 1.0, parent=None):
         super().__init__(parent)
+
         self._icon = load_pixmap(icon_path)
         self._checked_icon = load_pixmap(checked_icon_path) if checked_icon_path else None
+        self._hover_bg = hover_bg
+        self._hover_scale = hover_scale
+        self._idle_opacity = idle_opacity
+
+        self._hover = Smooth(self, 150)
+        self._press = Smooth(self, 90)
+        self._checked_t = Smooth(self, 200)
+        for smooth in (self._hover, self._press, self._checked_t):
+            smooth.changed.connect(lambda _v: self.update())
+
         self.setFixedSize(size)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
         self.setCheckable(self._checked_icon is not None)
+        if self._checked_icon is not None:
+            self.toggled.connect(lambda checked: self._checked_t.to(1.0 if checked else 0.0))
 
-    def paintEvent(self, event):
-        use_checked = self._checked_icon is not None and self.isChecked()
-        pixmap = self._checked_icon if use_checked else self._icon
+    def enterEvent(self, event):
+        self._hover.to(1)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover.to(0)
+        self._press.to(0)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._press.to(1)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._press.to(0)
+        super().mouseReleaseEvent(event)
+
+    def _draw(self, painter: QPainter, pixmap: QPixmap, opacity: float):
+        if opacity <= 0.003:
+            return
         dpr = pixmap.devicePixelRatio()
         w, h = pixmap.width() / dpr, pixmap.height() / dpr
+        painter.setOpacity(opacity)
+        painter.drawPixmap(QPointF(-w / 2, -h / 2), pixmap)
+
+    def paintEvent(self, event):
+        hover, press, checked = self._hover.value, self._press.value, self._checked_t.value
 
         painter = QPainter(self)
         painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        painter.drawPixmap(QPointF((self.width() - w) / 2, (self.height() - h) / 2), pixmap)
+
+        if self._hover_bg is not None and hover > 0.01:
+            color = QColor(self._hover_bg)
+            color.setAlphaF(color.alphaF() * hover)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(color)
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 2, -1, -2), 6, 0)
+
+        scale = 1.0
+        if self._hover_scale != 1.0:
+            scale = 1 + (self._hover_scale - 1) * hover - 0.08 * press
+        opacity = self._idle_opacity + (1 - self._idle_opacity) * hover
+
+        painter.translate(self.width() / 2, self.height() / 2)
+        painter.scale(scale, scale)
+        if self._checked_icon is None:
+            self._draw(painter, self._icon, opacity)
+        else:
+            self._draw(painter, self._icon, opacity * (1 - checked))
+            self._draw(painter, self._checked_icon, opacity * checked)
         painter.end()
 
 
@@ -253,6 +313,9 @@ class MainWindow(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setMinimumSize(MIN_WINDOW_SIZE)
 
+        self._closing = False
+        self._shown_once = False
+        self._window_anim: PropertyAnimation | None = None
         self._page_factories: dict[Page, Callable[[], QWidget]] = {}
         self._pages: dict[Page, QWidget] = {}
         self._nav_group = QButtonGroup(self)
@@ -270,6 +333,8 @@ class MainWindow(QWidget):
 
         self.resize(BASE_WINDOW_SIZE)
         self.show_page(Page.HOME)
+        if animations_enabled():
+            self.setWindowOpacity(0.0)  # با اولین نمایش، نرم ظاهر می‌شود
 
     # ---------- ساخت UI ----------
     def _build_container(self):
@@ -290,19 +355,25 @@ class MainWindow(QWidget):
         brand.setFixedSize(BRAND_SIZE.width(), NAVBAR_HEIGHT - 7)
         brand.setAttribute(Qt.WA_TransparentForMouseEvents)  # کشیدن روی لوگو هم پنجره را جابه‌جا کند
 
-        self._minimize_button = IconButton(MINIMIZE_ICON, CONTROL_BUTTON_SIZE)
-        self._maximize_button = IconButton(MAXIMIZE_ICON, CONTROL_BUTTON_SIZE)
-        self._close_button = IconButton(CLOSE_ICON, CONTROL_BUTTON_SIZE)
+        hover_bg = QColor(255, 255, 255, 30)
+        self._minimize_button = IconButton(MINIMIZE_ICON, CONTROL_BUTTON_SIZE,
+                                           hover_bg=hover_bg, idle_opacity=0.75)
+        self._maximize_button = IconButton(MAXIMIZE_ICON, CONTROL_BUTTON_SIZE,
+                                           hover_bg=hover_bg, idle_opacity=0.75)
+        self._close_button = IconButton(CLOSE_ICON, CONTROL_BUTTON_SIZE,
+                                        hover_bg=QColor(232, 17, 35, 235), idle_opacity=0.75)
+
         self._minimize_button.clicked.connect(self.showMinimized)
         self._maximize_button.clicked.connect(self._toggle_maximize)
         self._close_button.clicked.connect(self.close)
 
         layout = QHBoxLayout(self._navbar)
-        layout.setContentsMargins(16, 5, 13, 0)
         layout.setSpacing(0)
         layout.addWidget(brand, 0, Qt.AlignTop)
         layout.addStretch(1)
         for button in (self._minimize_button, self._maximize_button, self._close_button):
+
+            layout.setContentsMargins(20, 5, 10, 0)
             layout.addWidget(button, 0, Qt.AlignTop)
 
     def _build_sidebar(self):
@@ -317,14 +388,15 @@ class MainWindow(QWidget):
 
         size = QSize(NAV_BUTTON_SIZE, NAV_BUTTON_SIZE)
         for item in NAV_ITEMS:
-            button = IconButton(item.icon_path, size, item.checked_icon_path)
+            button = IconButton(item.icon_path, size, item.checked_icon_path, hover_scale=1.08)
             button.setObjectName(item.object_name)
+
             self._nav_group.addButton(button, int(item.page))
             layout.addWidget(button, 0, Qt.AlignHCenter)
         layout.addStretch(1)
 
     def _build_page_stack(self):
-        self._page_stack = QStackedWidget()
+        self._page_stack = AnimatedStack()
         self._page_stack.setObjectName("pageStack")
         self._page_stack.setStyleSheet(
             f"#pageStack {{"
@@ -424,7 +496,37 @@ class MainWindow(QWidget):
                         self._container.height() - RESIZE_GRIP_SIZE - margin)
         self._grip.raise_()
 
+    def _animate_opacity(self, start: float, end: float, duration: int,
+                         easing: QEasingCurve.Type, on_finished=None):
+        if self._window_anim is not None:
+            self._window_anim.stop()
+        anim = PropertyAnimation(self, b"windowOpacity", self)
+        anim.setDuration(duration)
+        anim.setStartValue(start)
+        anim.setEndValue(end)
+        anim.setEasingCurve(easing)
+        if on_finished is not None:
+            anim.finished.connect(on_finished)
+        self._window_anim = anim
+        anim.start()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._shown_once:
+            self._shown_once = True
+            enable_native_window_animations(self)  # انیمیشن بومیِ minimize/restore در ویندوز
+            if animations_enabled():
+                self._animate_opacity(0.0, 1.0, 260, QEasingCurve.OutCubic)
+            else:
+                self.setWindowOpacity(1.0)
+
     def closeEvent(self, event):
+        if not self._closing and animations_enabled() and self.isVisible() and not self.isMinimized():
+            # اول محو می‌شود، بعد واقعاً بسته می‌شود
+            self._closing = True
+            event.ignore()
+            self._animate_opacity(self.windowOpacity(), 0.0, 170, QEasingCurve.InCubic, self.close)
+            return
         download_page = self._pages.get(Page.DOWNLOADS)
         if download_page is not None:
             download_page.shutdown()

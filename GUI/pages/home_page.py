@@ -1,7 +1,8 @@
 import sys
+import webbrowser
 from string import Template
 
-from PySide6.QtCore import Qt, QSize, Signal
+from PySide6.QtCore import Qt, QSize, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -13,13 +14,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from library.fontChanger.font import set_font
+from library.animation.anim import GlowFrame, ScaleIconButton, slide_fade_in
 from library.paths.paths import abs_path
 
 LOGO_PATH = abs_path("assets", "icons", "banner.png")
 SUP_ICON = abs_path("assets", "icons", "sup.png")
 SUBMIT_ICON = abs_path("assets", "icons", "submit.png")
 SUBMIT_ICON_HOVER = abs_path("assets", "icons", "submit_hover.png")
+
+
+
 
 # ---------- ابعاد پایه (در اندازه BASE_WINDOW_SIZE) ----------
 # همه‌ی اندازه‌ها نسبت به این مقادیر با تغییر پنجره مقیاس می‌شوند.
@@ -28,9 +32,9 @@ MIN_WINDOW_SIZE = QSize(360, 260)
 MIN_SCALE = 1.0
 MAX_SCALE = 1.0
 
-BASE_LOGO_ICON = QSize(264, 133)
+BASE_LOGO_ICON = QSize(246, 123)
 BASE_SUP_ICON = QSize(472, 39)
-BASE_SUBMIT_SIZE = 36
+BASE_SUBMIT_SIZE = 35
 BASE_INPUT_FRAME_WIDTH = 524
 BASE_INPUT_FRAME_HEIGHT = 52
 BASE_INPUT_HEIGHT = 40
@@ -40,6 +44,7 @@ BASE_ROOT_MARGIN_BOTTOM = 16
 BASE_FONT_SIZE = 14
 BASE_FRAME_RADIUS = 26
 
+SUPPORTED_LINK = "https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md"
 STYLE = Template("""
 QWidget { font-size: ${font}px; }
 
@@ -65,33 +70,18 @@ QPushButton:pressed {
 """)
 
 
-class HoverIconButton(QPushButton):
-    """دکمه‌ای که با هاور، آیکونش را عوض می‌کند."""
+class HoverIconButton(ScaleIconButton):
+    """دکمه‌ی ثبت: با هاور، آیکونش نرم به آیکون هاور تبدیل می‌شود و کمی بزرگ می‌شود."""
 
     def __init__(self, icon_path: str, hover_icon_path: str | None = None,
                  icon_size: QSize | None = None, parent=None):
-        super().__init__(parent)
-        self._icon = QIcon(icon_path)
-        self._hover_icon = QIcon(hover_icon_path) if hover_icon_path else self._icon
-
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFlat(True)
-        self.setIcon(self._icon)
-        if icon_size is not None:
-            self.setIconSize(icon_size)
-
-    def enterEvent(self, event):
-        self.setIcon(self._hover_icon)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        self.setIcon(self._icon)
-        super().leaveEvent(event)
+        super().__init__(icon_path, hover_icon_path, icon_size, hover_scale=1.08, press_scale=0.92,
+                         parent=parent)
 
 
 class HomePage(QWidget):
     submitted = Signal(str)
-    sup_clicked = Signal()
+
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -102,6 +92,7 @@ class HomePage(QWidget):
 
 
         self._style_key = None  # برای جلوگیری از ست‌کردن بی‌مورد استایل
+        self._intro_played = False
 
         self._build_ui()
         self._connect_signals()
@@ -113,6 +104,7 @@ class HomePage(QWidget):
         self.input_frame = self._create_input_frame()
         self.sup_button = self._create_sup_button()
 
+
         self.root = QVBoxLayout(self)
         self.root.setSpacing(0)
         self.root.addStretch(1)
@@ -123,15 +115,13 @@ class HomePage(QWidget):
         self.root.addStretch(3)
 
     def _create_logo_button(self) -> QPushButton:
-        button = QPushButton()
+        button = ScaleIconButton(LOGO_PATH, hover_scale=1.0, press_scale=0.97)
+      #  button.setToolTip("صفحه نسخه تازه برنامه")
         button.setObjectName("logoButton")
-        button.setCursor(Qt.PointingHandCursor)
-        button.setFlat(True)
-        button.setIcon(QIcon(LOGO_PATH))
         return button
 
     def _create_input_frame(self) -> QFrame:
-        frame = QFrame()
+        frame = GlowFrame()
         frame.setObjectName("inputFrame")
 
         self.submit_button = HoverIconButton(SUBMIT_ICON, SUBMIT_ICON_HOVER)
@@ -142,21 +132,31 @@ class HomePage(QWidget):
         self.input_box.setPlaceholderText("لینک ویدیو یا عکس ...")
 
         self.input_box.setAlignment(Qt.AlignCenter)
+        frame.watch_focus(self.input_box)
 
         self.frame_layout = QHBoxLayout(frame)
         self.frame_layout.setSpacing(0)
-  
+
         self.frame_layout.addWidget(self.submit_button)
         self.frame_layout.addWidget(self.input_box)
         return frame
 
     def _create_sup_button(self) -> QPushButton:
-        button = QPushButton()
+        button = ScaleIconButton(SUP_ICON, hover_scale=1.02, press_scale=0.98)
+        button.setToolTip(SUPPORTED_LINK)
         button.setObjectName("supButton")
-        button.setCursor(Qt.PointingHandCursor)
-        button.setFlat(True)
-        button.setIcon(QIcon(SUP_ICON))
         return button
+
+    # ---------- ورود نرم ----------
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._intro_played:
+            self._intro_played = True
+            QTimer.singleShot(0, self._play_intro)  # بعد از جاافتادن لی‌اوت
+
+    def _play_intro(self):
+        for i, widget in enumerate((self.logo_button, self.input_frame, self.sup_button)):
+            slide_fade_in(widget, dy=18, duration=520, delay=80 * i)
 
     # ---------- Responsive ----------
     def _current_scale(self) -> float:
@@ -189,6 +189,7 @@ class HomePage(QWidget):
         available_width = max(1, self.width() - 2 * margin_x)
         self.input_frame.setFixedWidth(min(px(BASE_INPUT_FRAME_WIDTH), available_width))
         self.input_frame.setFixedHeight(px(BASE_INPUT_FRAME_HEIGHT))
+        self.input_frame.set_radius(px(BASE_FRAME_RADIUS))
 
         left, top, right, bottom = BASE_FRAME_MARGINS
         self.frame_layout.setContentsMargins(px(left), px(top), px(right), px(bottom))
@@ -196,7 +197,7 @@ class HomePage(QWidget):
         # اینپوت و دکمه ثبت
         self.input_box.setFixedHeight(px(BASE_INPUT_HEIGHT))
         submit_size = px(BASE_SUBMIT_SIZE)
-        self.submit_button.setFixedSize(submit_size, submit_size)
+        self.submit_button.setFixedSize(submit_size+4, submit_size+4)
         self.submit_button.setIconSize(QSize(submit_size, submit_size))
 
         # فونت و گردی گوشه‌ها (فقط وقتی تغییر کرد استایل دوباره ست می‌شود)
@@ -209,7 +210,8 @@ class HomePage(QWidget):
     def _connect_signals(self):
         self.submit_button.clicked.connect(self._on_submit)
         self.input_box.returnPressed.connect(self._on_submit)
-        self.sup_button.clicked.connect(self.sup_clicked)
+        self.logo_button.clicked.connect(lambda :webbrowser.open(r"https://github.com/PARSAMIRI/Vida/releases/"))
+        self.sup_button.clicked.connect(lambda :webbrowser.open(SUPPORTED_LINK))
 
     def _on_submit(self):
         text = self.input_box.text().strip()
@@ -221,7 +223,7 @@ class HomePage(QWidget):
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     window = HomePage()
-    window.submitted.connect(lambda text: print("submitted:", text))
-    window.sup_clicked.connect(lambda: print("sup clicked"))
+ #   window.submitted.connect(lambda text: print("submitted:", text))
+ #    window.sup_clicked.connect(lambda: print("sup clicked"))
     window.show()
     sys.exit(app.exec())

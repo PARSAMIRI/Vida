@@ -12,8 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from PySide6.QtCore import (
-    QEasingCurve, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, QUrl,
-    QVariantAnimation, Signal,
+    QEasingCurve, QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal,
 )
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QFontMetrics, QLinearGradient, QPainter,
@@ -25,6 +24,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from library.animation.anim import (
+    AnimatedStack, FxButton, PillController, Smooth, animations_enabled, fade_in, lerp_color,
+    logically_visible, set_on_state, set_visible_animated,
+)
+from library.animation.engine import PropertyAnimation, VariantAnimation
 from library.paths.paths import abs_path
 from library.worker.worker import DownloadWorker, InfoWorker, default_download_dir
 
@@ -71,33 +75,31 @@ QPushButton#seg {
     background: transparent; color: #a8a8a8; border: none; border-radius: 14px;
     padding: 6px 4px; font-size: 13px;
 }
-QPushButton#seg:hover:!checked { color: #ffffff; }
-QPushButton#seg:checked { background: #f2f2f2; color: #0a0a0a; font-weight: 600; }
+QPushButton#seg:hover { color: #ffffff; }
 QPushButton#seg:disabled { color: #4d4d4d; }
-QPushButton#seg:checked:disabled { background: #2a2a2a; color: #7a7a7a; }
+/* پس‌زمینه‌ی سفید را نشانگر لغزنده می‌کشد؛ اینجا فقط رنگ متنِ مورد انتخاب‌شده عوض می‌شود */
+QPushButton#seg[on="true"] { color: #0a0a0a; font-weight: 600; }
+QPushButton#seg[on="true"]:disabled { color: #7a7a7a; }
 
 QPushButton#chip {
     background: transparent; color: #b8b8b8; border: 1px solid #2a2a2a;
     border-radius: 15px; padding: 4px 6px; font-size: 12px;
 }
-QPushButton#chip:hover:!checked { border-color: #4a4a4a; color: #ffffff; }
-QPushButton#chip:checked { background: #f2f2f2; color: #0a0a0a; border-color: #f2f2f2; font-weight: 600; }
+QPushButton#chip:hover { border-color: #4a4a4a; color: #ffffff; }
 QPushButton#chip:disabled { color: #4d4d4d; border-color: #1f1f1f; }
-QPushButton#chip:checked:disabled { background: #2a2a2a; color: #7a7a7a; border-color: #2a2a2a; }
+QPushButton#chip[on="true"] { color: #0a0a0a; border-color: transparent; font-weight: 600; }
+QPushButton#chip[on="true"]:disabled { color: #7a7a7a; border-color: transparent; }
 
 QPushButton#primary {
     background: #f4f4f4; color: #0a0a0a; border: none; border-radius: 23px;
     font-size: 14px; font-weight: 700; min-height: 46px;
 }
-QPushButton#primary:hover { background: #ffffff; }
-QPushButton#primary:pressed { background: #d6d6d6; }
 QPushButton#primary:disabled { background: #1b1b1b; color: #5a5a5a; }
 
 QPushButton#primarySmall {
     background: #f4f4f4; color: #0a0a0a; border: none; border-radius: 18px;
     font-weight: 700; min-height: 36px; padding: 0 22px;
 }
-QPushButton#primarySmall:hover { background: #ffffff; }
 
 QPushButton#ghost, QPushButton#ghostWide, QPushButton#ghostSmall {
     background: transparent; color: #cfcfcf; border: 1px solid #2a2a2a;
@@ -106,7 +108,7 @@ QPushButton#ghost       { border-radius: 16px; padding: 7px 18px; }
 QPushButton#ghostWide   { border-radius: 23px; min-height: 44px; font-size: 14px; }
 QPushButton#ghostSmall  { border-radius: 13px; padding: 4px 12px; font-size: 12px; }
 QPushButton#ghost:hover, QPushButton#ghostWide:hover, QPushButton#ghostSmall:hover {
-    background: rgba(255, 255, 255, 0.05); border-color: #3c3c3c; color: #ffffff;
+    color: #ffffff;  /* پس‌زمینه و حاشیه‌ی هاور را FxButton نرم می‌کشد */
 }
 QPushButton#ghost:disabled, QPushButton#ghostSmall:disabled { color: #4d4d4d; border-color: #1f1f1f; }
 
@@ -122,6 +124,7 @@ QProgressBar {
 }
 QProgressBar::chunk { background: #f2f2f2; border-radius: 3px; }
 """
+
 
 # ---------- پلتفرم‌ها (آیکون‌ها از روی sprite همان sup.png بریده می‌شوند) ----------
 ICON_SLICES = [  # x, y, w, h داخل sup.png
@@ -188,8 +191,22 @@ def set_auto_text(label: QLabel, text: str):
     label.setText(text)
 
 
+# جلوه‌ی هاور/کلیک نرم برای دکمه‌های اصلی: (رنگ هاور، رنگ کلیک، حاشیه‌ی هاور)
+_BUTTON_FX = {
+    "primary": (QColor(255, 255, 255, 150), QColor(0, 0, 0, 36), None),
+    "primarySmall": (QColor(255, 255, 255, 150), QColor(0, 0, 0, 36), None),
+    "ghost": (QColor(255, 255, 255, 13), QColor(255, 255, 255, 20), QColor("#3c3c3c")),
+    "ghostWide": (QColor(255, 255, 255, 13), QColor(255, 255, 255, 20), QColor("#3c3c3c")),
+    "ghostSmall": (QColor(255, 255, 255, 13), QColor(255, 255, 255, 20), QColor("#3c3c3c")),
+}
+
+
 def make_button(text: str, name: str, parent=None) -> QPushButton:
-    button = QPushButton(text, parent)
+    if name in _BUTTON_FX:
+        button = FxButton(text, parent)
+        button.set_fx(*_BUTTON_FX[name])
+    else:
+        button = QPushButton(text, parent)
     button.setObjectName(name)
     button.setCursor(Qt.PointingHandCursor)
     button.setFocusPolicy(Qt.NoFocus)
@@ -229,7 +246,7 @@ class _ShimmerBase(QWidget):
         super().__init__(parent)
         self._phase = 0.0
         self._shimmering = False
-        self._shimmer = QVariantAnimation(self)
+        self._shimmer = VariantAnimation(self)
         self._shimmer.setStartValue(0.0)
         self._shimmer.setEndValue(1.0)
         self._shimmer.setDuration(1500)
@@ -298,15 +315,42 @@ class ArrowButton(QPushButton):
     def __init__(self, direction: str, parent=None):
         super().__init__(parent)
         self._direction = direction
+        self._hover = Smooth(self, 150)
+        self._press = Smooth(self, 90)
+        self._hover.changed.connect(lambda _v: self.update())
+        self._press.changed.connect(lambda _v: self.update())
         self.setFixedSize(34, 34)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
 
+    def enterEvent(self, event):
+        self._hover.to(1)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover.to(0)
+        self._press.to(0)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._press.to(1)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._press.to(0)
+        super().mouseReleaseEvent(event)
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
+        c = QPointF(self.rect().center()) + QPointF(0.5, 0.5)
+        scale = 1 + 0.08 * self._hover.value - 0.1 * self._press.value
+        painter.translate(c)
+        painter.scale(scale, scale)
+        painter.translate(-c)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 200 if self.underMouse() else 140))
+        painter.setBrush(QColor(0, 0, 0, round(140 + 60 * self._hover.value)))
         painter.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
         painter.setPen(QPen(QColor("#ffffff"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         c = QPointF(self.rect().center())
@@ -335,12 +379,14 @@ class PreviewWidget(_ShimmerBase):
         self._badge = ""
         self._duration = ""
         self._counter = ""
+        self._platform_name = ""
+        self._platform_icon = QPixmap()
         self._loading = False
         self._fade = 1.0
         self._scaled: QPixmap | None = None
         self._scaled_key = None
 
-        self._fade_anim = QVariantAnimation(self)
+        self._fade_anim = VariantAnimation(self)
         self._fade_anim.setStartValue(0.0)
         self._fade_anim.setEndValue(1.0)
         self._fade_anim.setDuration(300)
@@ -373,6 +419,14 @@ class PreviewWidget(_ShimmerBase):
         self._fade = 0.0
         self._fade_anim.stop()
         self._fade_anim.start()
+        self.update()
+
+    def set_platform(self, name: str, icon_index: int | None, sprite: QPixmap):
+        self._platform_name = name or ""
+        self._platform_icon = QPixmap()
+        if icon_index is not None and not sprite.isNull():
+            x, y, w, h = ICON_SLICES[icon_index]
+            self._platform_icon = sprite.copy(x, y, w, h)
         self.update()
 
     def set_navigation(self, show_previous: bool, show_next: bool):
@@ -458,7 +512,9 @@ class PreviewWidget(_ShimmerBase):
             painter.fillRect(QRectF(rect.left(), rect.bottom() - 72, rect.width(), 72), scrim)
             painter.restore()
         if self._badge:
-            self._pill(painter, rect, self._badge, "top-right")
+            badge_width = self._pill(painter, rect, self._badge, "top-right")
+            if self._platform_name:
+                self._platform_pill(painter, rect, badge_width)
         if self._duration:
             self._pill(painter, rect, self._duration, "bottom-left")
         if self._counter:
@@ -482,6 +538,29 @@ class PreviewWidget(_ShimmerBase):
         painter.setPen(QColor("#f5f5f5"))
         painter.setFont(font)
         painter.drawText(box, Qt.AlignCenter, text)
+        return int(w)
+
+    def _platform_pill(self, painter: QPainter, rect: QRectF, badge_width: int):
+        font = QFont(self.font())
+        font.setPixelSize(11)
+        font.setBold(True)
+        icon_size = 14 if not self._platform_icon.isNull() else 0
+        text_width = QFontMetrics(font).horizontalAdvance(self._platform_name)
+        width = text_width + 20 + (icon_size + 6 if icon_size else 0)
+        height, margin, gap = 22, 12, 7
+        right = rect.right() - margin - badge_width - gap
+        box = QRectF(right - width, rect.top() + margin, width, height)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 165))
+        painter.drawRoundedRect(box, height / 2, height / 2)
+        text_rect = box.adjusted(10, 0, -10, 0)
+        if icon_size:
+            icon_rect = QRectF(box.left() + 8, box.center().y() - icon_size / 2, icon_size, icon_size)
+            painter.drawPixmap(icon_rect, self._platform_icon, QRectF(self._platform_icon.rect()))
+            text_rect.setLeft(icon_rect.right() + 5)
+        painter.setPen(QColor("#f5f5f5"))
+        painter.setFont(font)
+        painter.drawText(text_rect, Qt.AlignCenter, self._platform_name)
 
 
 class ThumbTile(QWidget):
@@ -498,6 +577,12 @@ class ThumbTile(QWidget):
         self._current = False
         self._selected = True
         self._interactive = True
+        self._hover = Smooth(self, 140)
+        self._dim = Smooth(self, 200)   # تیره‌شدنِ موردهای انتخاب‌نشده
+        self._cur = Smooth(self, 200)   # حاشیه‌ی مورد جاری
+        self._state_set = False
+        for smooth in (self._hover, self._dim, self._cur):
+            smooth.changed.connect(lambda _v: self.update())
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setCursor(Qt.PointingHandCursor)
         self._thumb = (
@@ -507,7 +592,23 @@ class ThumbTile(QWidget):
 
     def set_state(self, current: bool, selected: bool, interactive: bool):
         self._current, self._selected, self._interactive = current, selected, interactive
+        dim, cur = (0.0 if selected else 1.0), (1.0 if current else 0.0)
+        if self._state_set:
+            self._dim.to(dim)
+            self._cur.to(cur)
+        else:  # اولین بار بدون انیمیشن
+            self._dim.snap(dim)
+            self._cur.snap(cur)
+            self._state_set = True
         self.update()
+
+    def enterEvent(self, event):
+        self._hover.to(1)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover.to(0)
+        super().leaveEvent(event)
 
     def _check_rect(self) -> QRect:
         return QRect(self.SIZE - 22, 5, 17, 17)
@@ -535,12 +636,14 @@ class ThumbTile(QWidget):
             side = min(self._thumb.width(), self._thumb.height())
             source = QRectF((self._thumb.width() - side) / 2, (self._thumb.height() - side) / 2, side, side)
             painter.drawPixmap(rect, self._thumb, source)
-        if not self._selected:
-            painter.fillRect(rect, QColor(0, 0, 0, 150))
+        if self._dim.value > 0.01:
+            painter.fillRect(rect, QColor(0, 0, 0, round(150 * self._dim.value)))
         painter.restore()
 
         painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(QColor("#f2f2f2") if self._current else QColor("#2a2a2a"), 2 if self._current else 1))
+        edge = lerp_color(lerp_color(QColor("#2a2a2a"), QColor("#6a6a6a"), self._hover.value),
+                          QColor("#f2f2f2"), self._cur.value)
+        painter.setPen(QPen(edge, 1 + self._cur.value))
         painter.drawPath(shape)
 
         if self._is_video:  # مثلث پخش گوشه‌ی پایین
@@ -590,6 +693,10 @@ class GalleryStrip(QScrollArea):
         self._row.setSpacing(8)
         self.setWidget(body)
         self._tiles: list[ThumbTile] = []
+        self._scroll_anim = PropertyAnimation(self.horizontalScrollBar(), b"value", self)
+        self._scroll_anim.setDuration(240)
+        self._scroll_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._scroll_target = 0
 
     def set_items(self, items: list[dict], pixmaps: list[QPixmap]):
         for tile in self._tiles:
@@ -612,13 +719,25 @@ class GalleryStrip(QScrollArea):
             self.ensureWidgetVisible(self._tiles[current], 24, 0)
 
     def wheelEvent(self, event):
+        """اسکرول چرخ ماوس با حرکت نرم (چند چرخش پشت‌سرهم روی هدف جمع می‌شوند)."""
         bar = self.horizontalScrollBar()
-        bar.setValue(bar.value() - event.angleDelta().y() - event.angleDelta().x())
+        delta = event.angleDelta().y() + event.angleDelta().x()
+        running = self._scroll_anim.state() == PropertyAnimation.Running
+        base = self._scroll_target if running else bar.value()
+        target = max(bar.minimum(), min(bar.maximum(), base - delta))
+        self._scroll_target = target
+        self._scroll_anim.stop()
+        if animations_enabled():
+            self._scroll_anim.setStartValue(bar.value())
+            self._scroll_anim.setEndValue(target)
+            self._scroll_anim.start()
+        else:
+            bar.setValue(target)
         event.accept()
 
 
 class Segmented(QFrame):
-    """کنترل چندگزینه‌ای (یکی انتخاب می‌شود) به شکل یک نوار گرد."""
+    """کنترل چندگزینه‌ای (یکی انتخاب می‌شود) به شکل یک نوار گرد با نشانگر سفیدِ لغزنده."""
 
     changed = Signal(str)
 
@@ -628,10 +747,30 @@ class Segmented(QFrame):
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(3, 3, 3, 3)
         self._layout.setSpacing(2)
+        self._pill = PillController(self, 14)  # قبل از دکمه‌ها ساخته می‌شود تا زیرشان بماند
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self._buttons: dict[str, QPushButton] = {}
-        self._group.buttonClicked.connect(lambda b: self.changed.emit(b.property("key")))
+        self._group.buttonClicked.connect(self._on_clicked)
+
+    def _on_clicked(self, button):
+        self._pill.place(button, animate=True)
+        # متن وقتی نشانگر وسط راه است عوض می‌شود تا هیچ‌وقت متن تیره روی زمینه‌ی تیره نماند
+        QTimer.singleShot(110 if animations_enabled() else 0, self._sync_text)
+        self.changed.emit(button.property("key"))
+
+    def _sync_text(self):
+        try:
+            set_on_state(self._buttons.values(), self._group.checkedButton())
+        except RuntimeError:
+            pass
+
+    def _sync(self, animate: bool = False):
+        try:
+            self._pill.place(self._group.checkedButton(), animate)
+        except RuntimeError:
+            return
+        self._sync_text()
 
     def set_options(self, options: list[tuple[str, str]], current: str | None = None):
         self._clear()
@@ -658,13 +797,27 @@ class Segmented(QFrame):
         checked = self._group.checkedButton()
         return checked.property("key") if checked else ""
 
-    def set_current(self, key: str):
+    def set_current(self, key: str, animate: bool = False):
         if key in self._buttons:
             self._buttons[key].setChecked(True)
+            QTimer.singleShot(0, lambda: self._sync(animate))  # بعد از جاافتادن لی‌اوت
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sync()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._sync)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.EnabledChange:
+            self._pill.refresh_color()
+        super().changeEvent(event)
 
 
 class ChipGrid(QWidget):
-    """چیپ‌های هم‌عرض در شبکه‌ی ۴ستونه (برای کیفیت ویدیو)."""
+    """چیپ‌های هم‌عرض در شبکه‌ی ۴ستونه (برای کیفیت ویدیو) با نشانگر سفیدِ لغزنده."""
 
     changed = Signal(str)
     COLUMNS = 4
@@ -675,10 +828,29 @@ class ChipGrid(QWidget):
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._grid.setHorizontalSpacing(6)
         self._grid.setVerticalSpacing(6)
+        self._pill = PillController(self, 15)
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self._buttons: dict[str, QPushButton] = {}
-        self._group.buttonClicked.connect(lambda b: self.changed.emit(b.property("key")))
+        self._group.buttonClicked.connect(self._on_clicked)
+
+    def _on_clicked(self, button):
+        self._pill.place(button, animate=True)
+        QTimer.singleShot(110 if animations_enabled() else 0, self._sync_text)
+        self.changed.emit(button.property("key"))
+
+    def _sync_text(self):
+        try:
+            set_on_state(self._buttons.values(), self._group.checkedButton())
+        except RuntimeError:
+            pass
+
+    def _sync(self, animate: bool = False):
+        try:
+            self._pill.place(self._group.checkedButton(), animate)
+        except RuntimeError:
+            return
+        self._sync_text()
 
     def set_options(self, options: list[tuple[str, str]]):
         for button in self._buttons.values():
@@ -700,6 +872,7 @@ class ChipGrid(QWidget):
             self._grid.setColumnStretch(column, 1)
         if options:
             self._buttons[options[0][0]].setChecked(True)
+        QTimer.singleShot(0, self._sync)  # بعد از جاافتادن لی‌اوت
 
     def current(self) -> str:
         checked = self._group.checkedButton()
@@ -707,6 +880,19 @@ class ChipGrid(QWidget):
 
     def count(self) -> int:
         return len(self._buttons)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sync()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._sync)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.EnabledChange:
+            self._pill.refresh_color()
+        super().changeEvent(event)
 
 
 class PlatformChip(QFrame):
@@ -772,15 +958,14 @@ class DownloadPage(QWidget):
         root.setSpacing(10)
 
         header = QHBoxLayout()
-        self.back_button = make_button("→  بازگشت", "ghost")
+        self.back_button = make_button("بازگشت", "ghost")
         self.back_button.clicked.connect(self.back_requested)
         self.platform_chip = PlatformChip()
-        header.addWidget(self.platform_chip)
         header.addStretch(1)
         header.addWidget(self.back_button)
         root.addLayout(header)
 
-        self.stack = QStackedWidget()
+        self.stack = AnimatedStack()
         self.stack.addWidget(self._build_empty_view())    # 0
         self.stack.addWidget(self._build_content_view())  # 1
         self.stack.addWidget(self._build_error_view())    # 2
@@ -983,6 +1168,7 @@ class DownloadPage(QWidget):
         self.type_section, self.type_title = self._section("نوع دانلود", self.type_segment)
 
         self.quality_grid = ChipGrid()
+        self.quality_grid.changed.connect(lambda _key: self._update_size_label())
         self.quality_section, _ = self._section("کیفیت", self.quality_grid)
 
         self.note_label = QLabel()
@@ -1023,8 +1209,9 @@ class DownloadPage(QWidget):
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setTextVisible(False)
-        self._progress_anim = QPropertyAnimation(self.progress_bar, b"value", self)
-        self._progress_anim.setDuration(220)
+        self._progress_anim = PropertyAnimation(self.progress_bar, b"value", self)
+        self._progress_anim.setDuration(260)
+        self._progress_anim.setEasingCurve(QEasingCurve.OutCubic)
         pv.addLayout(status_row)
         pv.addWidget(self.progress_bar)
 
@@ -1040,6 +1227,9 @@ class DownloadPage(QWidget):
         rv.addWidget(self.result_label, 1)
         rv.addWidget(self.open_button)
 
+        self.size_label = QLabel("حجم تقریبی: —")
+        self.size_label.setObjectName("metaLabel")
+        self.size_label.setAlignment(Qt.AlignCenter)
         self.primary_button = make_button("دانلود", "primary")
         self.primary_button.clicked.connect(self._start_download)
         self.cancel_button = make_button("لغو دانلود", "ghostWide")
@@ -1051,6 +1241,7 @@ class DownloadPage(QWidget):
         layout.addStretch(1)
         layout.addWidget(self.progress_widget)
         layout.addWidget(self.result_widget)
+        layout.addWidget(self.size_label)
         layout.addWidget(self.primary_button)
         layout.addWidget(self.cancel_button)
 
@@ -1110,7 +1301,8 @@ class DownloadPage(QWidget):
 
         self._cancel_download(silent=True)
         self._url = url
-        self.platform_chip.set_platform(*detect_platform(url))
+        platform_name, platform_icon = detect_platform(url)
+        self.preview.set_platform(platform_name, platform_icon, self.platform_chip._sprite)
         self._enter_loading()
 
         worker = InfoWorker(url, self)
@@ -1141,15 +1333,20 @@ class DownloadPage(QWidget):
         title = (info.get("title") or "بدون عنوان").strip()
         set_auto_text(self.title_label, title if len(title) <= 140 else title[:140] + "…")
         self.title_label.show()
+        fade_in(self.title_label, 280)
         self.meta_label.setLayoutDirection(Qt.RightToLeft)
         title_rtl = is_rtl_text(title)
         self.meta_label.setAlignment((Qt.AlignRight if title_rtl else Qt.AlignLeft) | Qt.AlignTop)
         self.meta_label.setText(self._meta_text())
         self.meta_label.show()
+        fade_in(self.meta_label, 280, 70)
 
         multi = len(self._items) > 1
         self.selection_row.setVisible(multi)
         self.strip.setVisible(multi)
+        if multi:
+            fade_in(self.selection_row, 260, 110)
+            fade_in(self.strip, 300, 150)
         if multi:
             self.strip.set_items(self._items, self._pixmaps)
 
@@ -1218,6 +1415,7 @@ class DownloadPage(QWidget):
                 [("original", "اصلی"), ("jpg", "JPG"), ("png", "PNG"), ("webp", "WEBP")])
         self._refresh_options()
         self._update_selection_ui()
+        self._update_size_label()
 
     @staticmethod
     def _quality_options(heights: list[int]) -> list[tuple[str, str]]:
@@ -1239,10 +1437,11 @@ class DownloadPage(QWidget):
         note, warn = "", ""
 
         if self._loading or not self._items:
-            self.quality_section.hide()
+            set_visible_animated(self.quality_section, False)
         elif self._single_video():
             mode = self.type_segment.current() or "av"
-            self.quality_section.setVisible(mode in ("av", "video") and self.quality_grid.count() > 1)
+            set_visible_animated(self.quality_section,
+                                 mode in ("av", "video") and self.quality_grid.count() > 1)
             if mode == "av":
                 note = "ویدیو و صدا با هم، به‌صورت یک فایل MP4"
                 if not has_ffmpeg:
@@ -1259,7 +1458,7 @@ class DownloadPage(QWidget):
             else:
                 note = "تصویر کاور ویدیو به‌صورت JPG ذخیره می‌شود"
         else:
-            self.quality_section.hide()
+            set_visible_animated(self.quality_section, False)
             if kind == "video":
                 note = "همه‌ی ویدیوها با بهترین کیفیت دانلود می‌شوند"
             else:
@@ -1268,11 +1467,19 @@ class DownloadPage(QWidget):
                         else f"عکس‌ها به {fmt.upper()} تبدیل می‌شوند")
                 if kind == "mixed":
                     note += "؛ ویدیوها با بهترین کیفیت دانلود می‌شوند"
-        self.note_label.setText(note)
-        self.note_label.setVisible(bool(note))
-        self.warn_label.setText(warn)
-        self.warn_label.setVisible(bool(warn))
+        self._set_hint_text(self.note_label, note)
+        self._set_hint_text(self.warn_label, warn)
         self._update_primary()
+        self._update_size_label()
+
+    @staticmethod
+    def _set_hint_text(label: QLabel, text: str):
+        """متن راهنما را عوض می‌کند؛ ظاهر/ناپدیدشدن با انیمیشن ارتفاع، تغییر متن با محو."""
+        was_visible, changed = logically_visible(label), label.text() != text
+        label.setText(text)
+        set_visible_animated(label, bool(text))
+        if was_visible and text and changed:
+            fade_in(label, 200)
 
     def _update_primary(self):
         if self._loading:
@@ -1326,6 +1533,49 @@ class DownloadPage(QWidget):
         self.selection_label.setText(f"{fa(len(self._selected))} از {fa(total)} مورد انتخاب شده")
         self.strip.refresh(self._current, self._selected, not self._busy)
         self._update_primary()
+        self._update_size_label()
+
+    def _estimated_download_size(self) -> int | None:
+        if not self._info or not self._items:
+            return None
+        kind = self._kind()
+        if self._single_video():
+            item = self._items[0]
+            mode = self.type_segment.current() or "av"
+            if mode == "thumb":
+                return len(item.get("thumb_bytes") or self._info.get("thumb_bytes") or b"") or None
+            if mode == "audio":
+                return item.get("audio_size") or None
+            sizes = item.get("sizes_av" if mode == "av" else "sizes_video") or {}
+            quality = self.quality_grid.current()
+            if quality == "best":
+                return sizes.get(max(sizes)) if sizes else None
+            return sizes.get(int(quality)) or None
+
+        indexes = sorted(self._selected) if len(self._items) > 1 else [0]
+        if not indexes:
+            return 0
+        total = 0
+        known = False
+        for index in indexes:
+            item = self._items[index]
+            if item["kind"] == "image":
+                size = item.get("size") or 0
+            else:
+                sizes = item.get("sizes_av") or {}
+                size = sizes.get(max(sizes)) if sizes else 0
+            total += size
+            known = known or bool(size)
+        return total if known else None
+
+    def _update_size_label(self):
+        if not hasattr(self, "size_label"):
+            return
+        size = self._estimated_download_size()
+        if size is None:
+            self.size_label.setText("حجم تقریبی: نامشخص")
+        else:
+            self.size_label.setText(f"حجم تقریبی: {fa(fmt_size(size))}")
 
     # ================= دانلود =================
     def _start_download(self):
@@ -1361,6 +1611,7 @@ class DownloadPage(QWidget):
         self.percent_label.setText(fa("0٪"))
         self.progress_bar.setValue(0)
         self.progress_widget.show()
+        fade_in(self.progress_widget, 240)
         self.progress_bar.show()
         self._apply_enabled()
         self._start(worker)
@@ -1401,6 +1652,7 @@ class DownloadPage(QWidget):
         self.result_label.set_full_text(
             f"✓  {fa(count)} فایل ذخیره شد" if count > 1 else f"✓  {self._result_path.name}")
         self.result_widget.show()
+        fade_in(self.result_widget, 320)
         self._apply_enabled()
 
     def _on_download_failed(self, message: str):
@@ -1414,6 +1666,7 @@ class DownloadPage(QWidget):
         self.percent_label.setText("")
         self.progress_bar.hide()
         self.progress_widget.show()
+        fade_in(self.progress_widget, 240)
         self._apply_enabled()
 
     def _apply_enabled(self):
@@ -1426,8 +1679,12 @@ class DownloadPage(QWidget):
         self.select_none_button.setEnabled(not locked)
         self.strip.refresh(self._current, self._selected, not locked)
 
-        self.primary_button.setVisible(not self._busy)
-        self.cancel_button.setVisible(self._busy)
+        self.size_label.setVisible(not self._busy)
+        for button, show in ((self.primary_button, not self._busy), (self.cancel_button, self._busy)):
+            was_visible = button.isVisible()
+            button.setVisible(show)
+            if show and not was_visible:
+                fade_in(button, 220)
         self._update_primary()
 
     # ================= پوشه =================

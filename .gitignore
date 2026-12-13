@@ -4,6 +4,7 @@ ffplay.exe
 ffprobe.exe
 LICENSE
 output/
+*.zip
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
