@@ -8,13 +8,13 @@ from typing import Callable
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QApplication,
-    QButtonGroup,
-    QGridLayout,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
+QApplication,
+QButtonGroup,
+QGridLayout,
+QLabel,
+QPushButton,
+QVBoxLayout,
+QWidget,
 )
 
 from qframelesswindow import TitleBar, FramelessWindow
@@ -23,10 +23,10 @@ from qframelesswindow import TitleBar, FramelessWindow
 from GUI.pages.download_page import DownloadPage
 from GUI.pages.home_page import BASE_WINDOW_SIZE, HomePage
 from library.animation.anim import (
-    AnimatedStack,
-    Smooth,
-    animations_enabled,
-    enable_native_window_animations,
+AnimatedStack,
+Smooth,
+animations_enabled,
+enable_native_window_animations,
 )
 from library.animation.engine import PropertyAnimation
 from library.paths.paths import abs_path
@@ -287,6 +287,8 @@ class MainWindow(FramelessWindow):
         self._register_pages()
 
         self.resize(BASE_WINDOW_SIZE)
+        self.center_window()
+
         self.show_page(Page.HOME)
 
         if animations_enabled():
@@ -294,6 +296,16 @@ class MainWindow(FramelessWindow):
 
         self.titleBar.raise_()
 
+    def center_window(self):
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            return
+
+        screen_geometry = screen.availableGeometry()
+        window_geometry = self.frameGeometry()
+
+        window_geometry.moveCenter(screen_geometry.center())
+        self.move(window_geometry.topLeft())
 
     # ---------- پس‌زمینه تصویری ----------
 
