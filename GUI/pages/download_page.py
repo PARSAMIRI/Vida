@@ -681,7 +681,7 @@ class GalleryStrip(QScrollArea):
         self.setFixedHeight(ThumbTile.SIZE + 12)
         self.setLayoutDirection(Qt.LeftToRight)
         self.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
+            "QScrollArea { fydl_optsground: transparent; border: none; }"
             "QScrollArea > QWidget > QWidget { background: transparent; }"
         )
         self.viewport().setAutoFillBackground(False)

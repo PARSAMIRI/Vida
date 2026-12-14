@@ -28,7 +28,7 @@ QProgressBar::chunk {
 }
 
 #backButton {
-    background: rgba(16, 16, 16, 0.4);
+    background: red;
     border: 1px solid #222222;
     border-radius: 18px;
     padding: 8px 28px;

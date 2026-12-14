@@ -57,8 +57,8 @@ QPushButton:pressed {
 }
 
 #inputFrame {
-    background: rgba(16, 16, 16, 0.4);
-    border: 1px solid #222222;
+    background: rgba(10, 10, 10, 0.6);
+    border: 1px solid #303030;
     border-radius: ${radius}px;
 }
 
