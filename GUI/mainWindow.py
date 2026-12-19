@@ -107,6 +107,8 @@ def _title_button_style(hover: str, pressed: str) -> str:
 class CustomTitleBar(TitleBar):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.minBtn.clicked.disconnect()
+        self.minBtn.clicked.connect(self.window().hide)
 
         for button in (self.minBtn, self.maxBtn):
             button.setNormalColor(Qt.GlobalColor.darkGray)
@@ -245,7 +247,7 @@ NAV_ITEMS = (
 class MainWindow(FramelessWindow):
     def __init__(self, parent=None):
         super().__init__(parent=parent)
-
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.setWindowTitle("ویدا")
         self.setWindowIcon(QIcon(load_pixmap(BRAND_ICON)))
         self.setMinimumSize(MIN_WINDOW_SIZE)
